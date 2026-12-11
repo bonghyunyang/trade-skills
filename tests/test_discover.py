@@ -191,5 +191,18 @@ class TestScanShape(unittest.TestCase):
         self.assertAlmostEqual(out[10]["from_korea"], 1e8)
 
 
+class TestMinMarketArgument(unittest.TestCase):
+    def test_zero_is_rejected_before_any_call(self):
+        import contextlib, io, sys
+        from unittest import mock
+        for bad in ("0", "-1", "nan"):
+            err = io.StringIO()
+            argv = ["analyze.py", "discover", "--hs", "3304", f"--min-market={bad}"]
+            with self.subTest(bad), mock.patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                analyze.main()
+            self.assertIn("0보다 큰", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

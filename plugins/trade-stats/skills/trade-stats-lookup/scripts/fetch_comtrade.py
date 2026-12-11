@@ -86,6 +86,7 @@ def cmd_mirror(a) -> int:
 
 
 def main() -> int:
+    ct.use_utf8_output()
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)

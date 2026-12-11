@@ -228,6 +228,7 @@ def cmd(a) -> int:
 
 
 def main() -> int:
+    ct.use_utf8_output()
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--importer", required=True, help="수입국 (ISO2·한글명·숫자코드)")

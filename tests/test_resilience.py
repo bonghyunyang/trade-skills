@@ -299,5 +299,96 @@ class TestFixtureIntegrity(unittest.TestCase):
                      hs="3907", flow="X")
 
 
+class TestDroppedConnection(unittest.TestCase):
+    """Response-phase drops are not URLError, so they used to escape the retry."""
+
+    def _check(self, module, error):
+        from unittest import mock
+        import http.client
+        for exc in (http.client.RemoteDisconnected("x"), ConnectionResetError("x"),
+                    http.client.IncompleteRead(b"")):
+            ok = mock.MagicMock()
+            ok.__enter__.return_value.read.return_value = b"{}"
+            with self.subTest(module=module.__name__, exc=type(exc).__name__), \
+                    mock.patch.object(module.time, "sleep"):
+                with mock.patch.object(module.urllib.request, "urlopen", side_effect=[exc, ok]):
+                    module._get("https://x.invalid/", use_cache=False)
+                with mock.patch.object(module.urllib.request, "urlopen", side_effect=exc):
+                    with self.assertRaises(error):
+                        module._get("https://x.invalid/", use_cache=False)
+
+    def test_comtrade_retries_then_reports(self):
+        self._check(ct, ct.ComtradeError)
+
+    def test_customs_retries_then_reports(self):
+        self._check(context.kcs, context.kcs.CustomsError)
+
+
+class TestGrowthFailureIsolation(unittest.TestCase):
+    def test_one_country_failing_keeps_the_others(self):
+        from unittest import mock
+        context.block_network()
+        original = analyze.collect_market_growth
+
+        def flaky(hs, area, years, log):
+            if area["code"] == 842:
+                raise ct.ComtradeError("시뮬레이션")
+            return original(hs, area, years, log)
+
+        buf = io.StringIO()
+        argv = ["analyze.py", "market", "--hs", "3907", "--hs4-ok", "--countries", "VN,US,JP",
+                "--latest-year", "2025", "--outdir", tempfile.mkdtemp(), "--quiet"]
+        with mock.patch.object(analyze, "collect_market_growth", flaky), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            self.assertEqual(analyze.main(), 0)
+        ranking = json.loads(buf.getvalue())["ranking"]
+        self.assertEqual([r["score"] is None for r in ranking], [False, False, True])
+        self.assertIn("시뮬레이션", ranking[-1]["market_growth_note"])
+
+
+class TestWindowsCodepage(unittest.TestCase):
+    """Korean Windows pipes are cp949, which has no em dash."""
+
+    def test_output_is_utf8_whatever_the_locale(self):
+        import subprocess
+        for enc in ("cp949", "cp1252"):
+            with self.subTest(encoding=enc):
+                p = subprocess.run(
+                    [sys.executable, str(context.SCRIPTS / "analyze.py"), "market", "--hs", "3907",
+                     "--hs4-ok", "--countries", "VN", "--latest-year", "2025",
+                     "--outdir", tempfile.mkdtemp()],
+                    env={**os.environ, "PYTHONIOENCODING": enc, "PYTHONUTF8": "0"},
+                    capture_output=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace"))
+                self.assertEqual(json.loads(p.stdout.decode("utf-8"))["hs"], "3907")
+
+
+class TestMonthlyYoYUsesTheCalendar(unittest.TestCase):
+    def _run(self, periods, value=lambda p: 100.0):
+        from unittest import mock
+        context.block_network()
+        rows = [{"period": p, "value_usd": value(p)} for p in periods]
+        cov = {"available": True, "range": "x", "months_with_data": len(rows)}
+        buf = io.StringIO()
+        argv = ["analyze.py", "market", "--hs", "3907", "--hs4-ok", "--countries", "VN",
+                "--latest-year", "2025", "--monthly", "36", "--no-competitors",
+                "--outdir", tempfile.mkdtemp(), "--quiet"]
+        with mock.patch.object(analyze, "collect_monthly", lambda *a: (rows, cov)), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            analyze.main()
+        return json.loads(buf.getvalue())["ranking"][0]
+
+    ALL = [f"{y}{m:02d}" for y in (2023, 2024, 2025) for m in range(1, 13)]
+
+    def test_full_months(self):
+        r = self._run(self.ALL, lambda p: 200.0 if p[:4] == "2025" else 100.0)
+        self.assertAlmostEqual(r["yoy_12m"], 1.0)
+
+    def test_gaps_are_reported_not_filled_from_older_months(self):
+        r = self._run(self.ALL[:12] + self.ALL[12:24:2] + self.ALL[24:])
+        self.assertIsNone(r["yoy_12m"])
+        self.assertIn("6개월", r["yoy_note"])
+
+
 if __name__ == "__main__":
     unittest.main()

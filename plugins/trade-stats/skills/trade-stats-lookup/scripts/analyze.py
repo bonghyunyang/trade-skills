@@ -793,9 +793,15 @@ def cmd_market(a) -> int:
                 log(f"  ! {area['name']} 경쟁국 조회 실패: {exc}")
                 comp = {"available": False, "reason": f"조회 실패: {exc}"}
 
-        growth = ({"available": False, "reason": "--no-competitors 로 생략"}
-                  if a.no_competitors or not comp.get("available")
-                  else collect_market_growth(hs, area, years, log))
+        if a.no_competitors or not comp.get("available"):
+            growth = {"available": False, "reason": "--no-competitors 로 생략"}
+        else:
+            # Same isolation as the mirror lookup above.
+            try:
+                growth = collect_market_growth(hs, area, years, log)
+            except ct.ComtradeError as exc:
+                log(f"  ! {area['name']} 시장 성장률 조회 실패: {exc}")
+                growth = {"available": False, "reason": f"조회 실패: {exc}"}
 
         entry = {
             "code": code, "name": area["name"], "iso2": area.get("iso2"),
@@ -866,10 +872,23 @@ def cmd_market(a) -> int:
             e["monthly_coverage"] = coverage
             vals = [(r["period"], r["value_usd"] or 0) for r in rows if r["value_usd"]]
 
-            if len(vals) >= 24:
-                recent = sum(v for _, v in vals[-12:])
-                prior = sum(v for _, v in vals[-24:-12])
+            # 빈 달을 뺀 목록을 개수로 자르면 '최근 12개월'이 달력과 어긋난다.
+            # 달력 기준 24개월이 모두 있을 때만 계산한다.
+            by_period = dict(vals)
+            window = []
+            if vals:
+                ey, em = int(vals[-1][0][:4]), int(vals[-1][0][4:6])
+                window = [f"{y}{m:02d}" for y, m in
+                          (_month_back(ey, em, back) for back in range(24))]
+            absent = [p for p in window if p not in by_period]
+
+            if window and not absent:
+                recent = sum(by_period[p] for p in window[:12])
+                prior = sum(by_period[p] for p in window[12:])
                 e["yoy_12m"] = (recent / prior - 1) if prior else None
+            elif len(vals) >= 24:
+                e["yoy_note"] = (f"최근 24개월 중 {len(absent)}개월의 실적이 비어 있어 "
+                                 f"YoY를 계산하지 않았습니다.")
             elif coverage.get("available"):
                 e["yoy_note"] = (f"YoY는 24개월이 필요한데 {len(vals)}개월만 있습니다"
                                  f"(--monthly {max(24, a.monthly)} 로 재조회).")
@@ -1499,8 +1518,14 @@ def cmd_domestic(a) -> int:
                        "export_kg": r["export_kg"],
                        "unit_price": unit_price(r["export_usd"], r["export_kg"])}
                       for r in rs]
-            recent = [s for s in series[-12:]]
-            prior = [s for s in series[-24:-12]]
+            # 실적이 없는 달은 행 자체가 안 온다. 행 개수로 자르면 띄엄띄엄 파는
+            # 품목의 '최근 12개월'이 2년치가 되므로 달력으로 자른다. 이 API 는 총계로
+            # 누락을 검증하므로 없는 달은 0 으로 봐도 된다.
+            # 직전 12개월을 다 조회하지 않았으면 비교하지 않는다.
+            def age(s):
+                return end_i - kcs._ym_index(kcs._ym(s["period"]))
+            recent = [s for s in series if 0 <= age(s) < 12]
+            prior = [s for s in series if 12 <= age(s) < 24] if a.months >= 24 else []
             r_usd = sum(s["export_usd"] or 0 for s in recent)
             p_usd = sum(s["export_usd"] or 0 for s in prior)
             r_kg = sum(s["export_kg"] or 0 for s in recent)
@@ -1511,7 +1536,7 @@ def cmd_domestic(a) -> int:
             # 10단위여도 잡탕이라 같은 함정이 남는다.
             catchall = bool(name and ("기타" in name or "그 밖" in name))
             price_note = None
-            if r_kg > 0 and p_kg > 0:
+            if min(r_usd, r_kg, p_usd, p_kg) > 0:
                 chg = (r_usd / r_kg) / (p_usd / p_kg) - 1
                 if abs(chg) >= 0.05:
                     if len(str(code)) == 10 and not catchall:
@@ -1580,7 +1605,16 @@ def cmd_domestic(a) -> int:
     return 0
 
 
+def positive_usd(text: str) -> float:
+    value = float(text)
+    # 여유 시장 점수는 하한을 분모로 하는 로그라 0 이하면 계산할 수 없다.
+    if not 0 < value < math.inf:
+        raise argparse.ArgumentTypeError("0보다 큰 금액(USD)이어야 합니다")
+    return value
+
+
 def main() -> int:
+    ct.use_utf8_output()
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1610,7 +1644,7 @@ def main() -> int:
     d.add_argument("--top", type=int, default=20, help="상위 몇 개국을 낼지 (기본 20)")
     d.add_argument("--years-gap", type=int, default=2,
                    help="성장률 비교 간격 연수 (기본 2 = 최신연도 vs 2년 전)")
-    d.add_argument("--min-market", type=float, default=UNTAPPED_FLOOR,
+    d.add_argument("--min-market", type=positive_usd, default=UNTAPPED_FLOOR,
                    help=f"여유 시장 하한 USD (기본 {UNTAPPED_FLOOR:,.0f}). "
                         f"소량·고단가 품목이면 낮춰라")
     d.add_argument("--latest-year", help="최신 연도 자동탐지 대신 고정")

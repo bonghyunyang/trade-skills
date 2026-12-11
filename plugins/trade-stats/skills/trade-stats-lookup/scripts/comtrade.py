@@ -17,6 +17,7 @@ way this breaks, so no field is assumed to exist.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -73,6 +74,19 @@ _last_call_at = 0.0
 
 class ComtradeError(RuntimeError):
     pass
+
+
+def use_utf8_output() -> None:
+    """Force UTF-8 on stdout/stderr, whatever the OS locale says.
+
+    Before Python 3.15 a piped stdout on Korean Windows is cp949, which cannot
+    encode the em dash our reports use, so the command died after doing all its
+    work. Claude Code reads the pipe as UTF-8 anyway.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 # --------------------------------------------------------------------------
@@ -431,7 +445,10 @@ def _get(url: str, use_cache: bool = True) -> dict:
             except Exception:
                 pass
             raise ComtradeError(f"Comtrade HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        # urllib wraps only request-phase failures in URLError. A connection that
+        # drops while the response is being read surfaces raw, as OSError or
+        # HTTPException, and used to skip the retry loop entirely.
+        except (OSError, http.client.HTTPException, ValueError) as exc:
             _last_call_at = time.time()
             last_err = exc
             # DNS/name resolution won't fix itself inside a retry loop. Backing
