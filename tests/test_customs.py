@@ -260,5 +260,39 @@ class TestCacheKey(unittest.TestCase):
         self.assertNotEqual(a, b)
 
 
+class TestDomesticYoYUsesTheCalendar(unittest.TestCase):
+    """Months with no exports send no row, so slicing by row count misaligns."""
+
+    def _line(self, rows, months=24):
+        import contextlib, io, json, sys
+        from unittest import mock
+        from context import analyze
+        rows = [{"hs": "3304999000", "item_name_ko": "기타", "period": f"{p[:4]}.{p[4:]}",
+                 "export_usd": usd, "export_kg": kg} for p, usd, kg in rows]
+        argv = ["analyze.py", "domestic", "--hs", "330499", "--countries", "KZ",
+                "--latest-month", "202610", "--months", str(months), "--quiet"]
+        buf = io.StringIO()
+        with mock.patch.object(kcs, "drill", lambda **k: rows), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(buf):
+            self.assertEqual(analyze.main(), 0)
+        return json.loads(buf.getvalue())["countries"][0]["lines"][0]
+
+    MONTHS = [kcs._ym_from_index(kcs._ym_index("202411") + i) for i in range(24)]
+
+    def test_flat_but_sparse_sales_are_flat(self):
+        line = self._line([(p, 100.0, 10.0) for i, p in enumerate(self.MONTHS) if i % 3])
+        self.assertEqual(line["export_usd_12m"], 800.0)
+        self.assertEqual(line["yoy_pct"], 0.0)
+
+    def test_weight_without_value_does_not_divide_by_zero(self):
+        line = self._line([(p, 0.0 if i < 12 else 100.0, 1.0)
+                           for i, p in enumerate(self.MONTHS)])
+        self.assertIsNone(line["yoy_pct"])
+
+    def test_partial_prior_year_is_not_compared(self):
+        line = self._line([(p, 100.0, 10.0) for p in self.MONTHS[6:]], months=18)
+        self.assertIsNone(line["yoy_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()

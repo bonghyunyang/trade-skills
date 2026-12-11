@@ -24,6 +24,7 @@ UN Comtrade 와 성격이 정반대라 별도 모듈로 둔다.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -193,7 +194,8 @@ def _get(url: str, use_cache: bool = True) -> bytes:
             except Exception:
                 pass
             raise CustomsError(f"관세청 API HTTP {exc.code}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        # 응답을 읽다 끊기면 URLError 로 감싸지지 않고 그대로 올라온다.
+        except (OSError, http.client.HTTPException) as exc:
             _last_call_at = time.time()
             last_err = exc
             if isinstance(getattr(exc, "reason", None), socket.gaierror):

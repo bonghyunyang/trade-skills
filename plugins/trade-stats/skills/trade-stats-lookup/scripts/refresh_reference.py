@@ -101,6 +101,7 @@ def refresh_partners(year: int | None) -> None:
 
 
 def main() -> int:
+    ct.use_utf8_output()
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("target", choices=["partners", "codes", "all"])
