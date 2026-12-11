@@ -12,6 +12,8 @@ Name a product. No HS code, no API key, no signup.
 [![Tests](https://github.com/bonghyunyang/trade-skills/actions/workflows/tests.yml/badge.svg)](https://github.com/bonghyunyang/trade-skills/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
+**English** · [한국어](README.ko.md)
+
 </div>
 
 > [!NOTE]
